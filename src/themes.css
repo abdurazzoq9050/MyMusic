@@ -1,0 +1,68 @@
+/* One block per theme. A nested [data-theme] element previews that theme in place. */
+:root, [data-theme='lime'] {
+  --ground: #000; --surface: #161912; --raised: #252b1c; --backdrop: #000;
+  --accent: #c6ff1a; --on-accent: #0e1400; --text: #f5faea; --soft: #ced6be; --muted: #9ba48a; --leaf: #c6ff1a;
+  --shade: rgb(0 0 0 / 0.6); --tint-mix: 60%;
+  --veil: 15%; --veil-mid: 62%; --glow-light: 0.5;
+  color-scheme: dark;
+}
+[data-theme='mono'] {
+  --ground: #000; --surface: #181818; --raised: #2a2a2a; --backdrop: #000;
+  --accent: #fff; --on-accent: #000; --text: #fff; --soft: #cfcfcf; --muted: #9c9c9c; --leaf: #fff;
+  --shade: rgb(0 0 0 / 0.6); --tint-mix: 60%;
+  --veil: 15%; --veil-mid: 62%; --glow-light: 0.5;
+  color-scheme: dark;
+}
+[data-theme='space'] {
+  --ground: #060920; --surface: #141a3d; --raised: #232b5c; --backdrop: #03040f;
+  --accent: #ffb454; --on-accent: #1d0f00; --text: #eef1ff; --soft: #c6ccf0; --muted: #959ccb; --leaf: #7ce8ff;
+  --shade: rgb(1 2 12 / 0.6); --tint-mix: 55%;
+  --veil: 15%; --veil-mid: 62%; --glow-light: 0.55;
+  color-scheme: dark;
+}
+[data-theme='sea'] {
+  --ground: #fff; --surface: #eaf1ff; --raised: #d6e4ff; --backdrop: #dbe7ff;
+  --accent: #1453ff; --on-accent: #fff; --text: #061a52; --soft: #344a82; --muted: #566795; --leaf: #087a5b;
+  --shade: rgb(12 40 120 / 0.24); --tint-mix: 13%;
+  --veil: 45%; --veil-mid: 78%; --glow-light: 1.25;
+  color-scheme: light;
+}
+[data-theme='lab'] {
+  --ground: #04201f; --surface: #0b3331; --raised: #144845; --backdrop: #021413;
+  --accent: #ff7657; --on-accent: #2b0a02; --text: #fff3e2; --soft: #d3ddd0; --muted: #93b3ab; --leaf: #ffd166;
+  --shade: rgb(0 14 13 / 0.6); --tint-mix: 48%;
+  --veil: 15%; --veil-mid: 62%; --glow-light: 0.5;
+  color-scheme: dark;
+}
+[data-theme='razz'] {
+  --ground: #250619; --surface: #3a0f2a; --raised: #52193b; --backdrop: #1a0411;
+  --accent: #ff4583; --on-accent: #250619; --text: #ffe8ef; --soft: #f3cbd9; --muted: #d3a0b6; --leaf: #83e6b4;
+  --shade: rgb(20 2 12 / 0.6); --tint-mix: 72%;
+  --veil: 15%; --veil-mid: 62%; --glow-light: 0.5;
+  color-scheme: dark;
+}
+/* Built around the colour found in the user's picture; the store sets --photo-h and --photo-s. */
+[data-theme='photo'] {
+  --ground: hsl(var(--photo-h, 0) calc(var(--photo-s, 0%) * 0.45) 6%);
+  --surface: hsl(var(--photo-h, 0) calc(var(--photo-s, 0%) * 0.4) 13%);
+  --raised: hsl(var(--photo-h, 0) calc(var(--photo-s, 0%) * 0.38) 21%);
+  --backdrop: hsl(var(--photo-h, 0) calc(var(--photo-s, 0%) * 0.45) 4%);
+  --accent: hsl(var(--photo-h, 0) var(--photo-s, 0%) 72%); --on-accent: #080808;
+  --text: #fff; --soft: rgb(255 255 255 / 0.84); --leaf: #fff;
+  --muted: hsl(var(--photo-h, 0) calc(var(--photo-s, 0%) * 0.25) 70%);
+  --shade: rgb(0 0 0 / 0.6); --tint-mix: 40%;
+  --veil: 15%; --veil-mid: 62%; --glow-light: 0.5;
+  color-scheme: dark;
+}
+[data-theme] { color: var(--text); }
+
+[data-theme='mono'] .cover img { filter: grayscale(1) contrast(1.06); }
+[data-theme='space'] #app {
+  background-image:
+    radial-gradient(circle at 18% 12%, #fff 0.9px, transparent 1.5px),
+    radial-gradient(circle at 72% 31%, rgb(255 255 255 / 0.7) 0.7px, transparent 1.3px),
+    radial-gradient(circle at 41% 58%, rgb(124 232 255 / 0.8) 0.9px, transparent 1.5px),
+    radial-gradient(circle at 88% 74%, #fff 0.7px, transparent 1.3px),
+    radial-gradient(circle at 9% 86%, rgb(255 180 84 / 0.8) 0.9px, transparent 1.5px);
+  background-size: 113px 127px, 89px 101px, 151px 139px, 107px 163px, 181px 149px;
+}

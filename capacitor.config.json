@@ -1,0 +1,10 @@
+{
+  "appId": "com.razzmuzz.app",
+  "appName": "razzmuzz",
+  "webDir": "dist",
+  "loggingBehavior": "none",
+  "backgroundColor": "#000000",
+  "plugins": {
+    "SystemBars": { "style": "DARK" }
+  }
+}
