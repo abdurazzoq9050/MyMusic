@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ExternalLink, Heart, ListEnd, ListPlus, ListStart, LoaderCircle, Play, Plus, Trash2, UserRound } from '@lucide/vue'
-import { fullVersions } from '@/api'
+import { Clapperboard, Heart, ListEnd, ListPlus, ListStart, LoaderCircle, Play, Plus, Trash2, UserRound } from '@lucide/vue'
+import { music } from '@/api'
 import { useFiles } from '@/stores/files'
 import { useLibrary } from '@/stores/library'
 import { usePlayer } from '@/stores/player'
@@ -11,6 +11,7 @@ import { useUi } from '@/stores/ui'
 import { useFullVersion } from '@/useFullVersion'
 import CoverArt from './CoverArt.vue'
 
+const { available: hasClips } = music.clips
 const ui = useUi()
 const player = usePlayer()
 const library = useLibrary()
@@ -47,6 +48,10 @@ function create() {
 }
 async function openYouTube() {
   await full.openYouTube(ui.menu!)
+  close()
+}
+async function openClip() {
+  await full.openClip(ui.menu!)
   close()
 }
 async function removeFile() {
@@ -86,17 +91,16 @@ function openArtist(id: string) {
           <button class="item" @click="act(() => player.addToQueue(ui.menu!))"><ListEnd :size="22" />В конец очереди</button>
           <button class="item" @click="choosing = true"><ListPlus :size="22" />Добавить в плейлист</button>
           <button v-if="ui.menu.artistId" class="item" @click="openArtist(ui.menu.artistId)"><UserRound :size="22" />К артисту</button>
+          <button v-if="hasClips" class="item" :disabled="!!full.opening.value" @click="openClip">
+            <LoaderCircle v-if="full.opening.value === 'clip'" class="spin" :size="22" /><Clapperboard v-else :size="22" />Клип
+          </button>
         </template>
         <button v-if="ui.menu.kind === 'file'" class="item" @click="removeFile"><Trash2 :size="22" />Удалить файл из razzmuzz</button>
-        <template v-if="ui.menu.kind === 'preview'">
-          <p class="muted full">Слушать целиком</p>
-          <button class="item" @click="act(() => full.openDeezer(ui.menu!))"><Play :size="22" />Deezer</button>
-          <button class="item" :disabled="full.opening.value" @click="openYouTube">
-            <LoaderCircle v-if="full.opening.value" class="spin" :size="22" /><Play v-else :size="22" />YouTube
+        <template v-if="ui.menu.kind === 'preview' || ui.menu.kind === 'video'">
+          <button v-if="hasClips && !player.whole && ui.menu.kind === 'preview'" class="item" @click="act(() => player.playWhole(ui.menu!))"><Play :size="22" />Слушать целиком</button>
+          <button class="item" :disabled="!!full.opening.value" @click="openYouTube">
+            <LoaderCircle v-if="full.opening.value === 'youtube'" class="spin" :size="22" /><Play v-else :size="22" />Открыть в YouTube
           </button>
-          <a v-for="s in fullVersions(ui.menu)" :key="s.name" class="item" :href="s.url" target="_blank" rel="noreferrer" @click="close">
-            <ExternalLink :size="22" />{{ s.name }}
-          </a>
         </template>
       </template>
       <template v-else>
@@ -123,7 +127,6 @@ dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 .new .field { background: var(--raised); }
 .text { min-width: 0; display: grid; }
 .item { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 52px; font-weight: 500; }
-.full { margin-top: 12px; }
 .spin { animation: spin 0.9s linear infinite; }
 @keyframes spin { to { rotate: 360deg; } }
 .new { display: flex; gap: 8px; margin: 8px 0; }

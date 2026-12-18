@@ -10,9 +10,11 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo
@@ -48,9 +50,15 @@ class StreamPlayer(context: Context, private val listener: Listener) : Player.Li
     fun load(url: String, headers: Map<String, String>, position: Double) {
         val http = DefaultHttpDataSource.Factory().setDefaultRequestProperties(headers)
         headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.let { http.setUserAgent(it.value) }
+        val item = MediaItem.fromUri(url)
+        val source = when (Util.inferContentType(item.localConfiguration!!.uri)) {
+            // Epidemic Sound streams this way.
+            C.CONTENT_TYPE_HLS -> HlsMediaSource.Factory(http).setLoadErrorHandlingPolicy(RefusalsAreFinal).createMediaSource(item)
+            else -> ProgressiveMediaSource.Factory(http).setLoadErrorHandlingPolicy(RefusalsAreFinal).createMediaSource(item)
+        }
         exo.playWhenReady = false
         exo.setMediaSource(
-            ProgressiveMediaSource.Factory(http).setLoadErrorHandlingPolicy(RefusalsAreFinal).createMediaSource(MediaItem.fromUri(url)),
+            source,
             (position * 1000).toLong(),
         )
         exo.prepare()

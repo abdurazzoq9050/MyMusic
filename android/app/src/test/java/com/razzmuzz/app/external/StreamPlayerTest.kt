@@ -48,6 +48,7 @@ class StreamPlayerTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 requests += request
                 if (request.path == "/expired") return MockResponse().setResponseCode(403)
+                if (request.path == "/list.m3u8") return MockResponse().setBody("#EXTM3U\n#EXT-X-TARGETDURATION:90\n#EXTINF:90,\n1.ts\n#EXTINF:90,\n2.ts\n#EXT-X-ENDLIST\n")
                 val from = request.getHeader("Range")?.removePrefix("bytes=")?.substringBefore('-')?.toInt() ?: 0
                 val response = MockResponse().setBody(Buffer().write(wav, from, wav.size - from)).setHeader("Accept-Ranges", "bytes")
                 if (from > 0) response.setResponseCode(206).setHeader("Content-Range", "bytes $from-${wav.size - 1}/${wav.size}")
@@ -95,6 +96,13 @@ class StreamPlayerTest {
         // Resuming is not tested: Robolectric's imitation of the audio output stalls after a pause, even with a bare ExoPlayer.
     }
 
+    /** Robolectric cannot decode AAC, so this stops at the playlist and the first segment. */
+    @Test fun opensHlsPlaylists() {
+        load("/list.m3u8")
+        await("playlist") { last?.duration == 180.0 }
+        await("segment") { requests.any { it.path == "/1.ts" } }
+    }
+
     @Test fun seeksWithARangeRequest() {
         load("/a")
         player.play()
@@ -124,7 +132,10 @@ class StreamPlayerTest {
         await("ended") { ended == 1 }
         assertEquals(Player.STATE_IDLE, player.exo.playbackState)
         assertEquals(0.0, last!!.position, 0.0)
+        requests.clear()
         player.play()
-        await("playing again") { last!!.playing && last!!.position < 5 }
+        // The position is no proof: the imitated audio output may race through the silence between two looks at it.
+        await("playing again") { last!!.playing }
+        assertEquals("starts from the beginning", null, requests.first().getHeader("Range"))
     }
 }

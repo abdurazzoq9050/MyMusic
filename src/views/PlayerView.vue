@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { ChevronDown, EllipsisVertical, Heart, LoaderCircle, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, X } from '@lucide/vue'
 import { useRouter } from 'vue-router'
+import { music } from '@/api'
 import ArtGlow from '@/components/ArtGlow.vue'
 import CoverArt from '@/components/CoverArt.vue'
 import PhotoBackdrop from '@/components/PhotoBackdrop.vue'
@@ -14,6 +15,7 @@ import { useTheme } from '@/stores/theme'
 import { useUi } from '@/stores/ui'
 import { useFullVersion } from '@/useFullVersion'
 
+const { available: hasClips } = music.clips
 const player = usePlayer()
 const library = useLibrary()
 const ui = useUi()
@@ -22,6 +24,10 @@ const full = useFullVersion()
 const theme = useTheme()
 const router = useRouter()
 const close = () => (history.state?.back ? router.back() : router.push('/'))
+
+const screen = useTemplateRef('screen')
+onMounted(() => player.setScreen(screen.value))
+onBeforeUnmount(() => player.setScreen(null))
 
 /** Position under the finger while dragging; the seek happens on release. */
 const dragging = ref<number | null>(null)
@@ -47,8 +53,9 @@ const repeatLabel = computed(() => ({ off: 'Повтор выключен', all:
         <span v-if="player.wave">Моя волна: {{ player.wave.label.toLowerCase() }}</span>
         <button class="icon-btn" aria-label="Действия с треком" :disabled="!player.current" @click="ui.menu = player.current"><EllipsisVertical :size="22" /></button>
       </header>
+      <div v-show="player.video" ref="screen" class="screen" />
       <template v-if="player.current">
-        <CoverArt :art="player.current.art" class="art" :class="{ resting: !player.playing && !player.buffering }" />
+        <CoverArt v-show="!player.video" :art="player.current.art" class="art" :class="{ resting: !player.playing && !player.buffering }" />
         <div class="meta">
           <div class="text">
             <h1 class="clip">{{ player.current.title }}</h1>
@@ -76,10 +83,20 @@ const repeatLabel = computed(() => ({ off: 'Повтор выключен', all:
             <span v-else>{{ player.stream.license.name }}</span>
           </template>
         </p>
+        <div v-else-if="player.video" class="source video">
+          <div class="kinds" role="group" aria-label="Что играть">
+            <button class="chip" :aria-pressed="!player.isClip" @click="player.setClip(false)">Песня</button>
+            <button class="chip" :aria-pressed="player.isClip" @click="player.setClip(true)">Клип</button>
+          </div>
+          <a :href="`https://www.youtube.com/watch?v=${player.video}`" target="_blank" rel="noreferrer">YouTube</a>
+          <button v-if="player.current.kind === 'preview'" class="previews" @click="player.setWhole(false)">Вернуть отрывки</button>
+        </div>
         <div v-else-if="player.current.kind === 'preview' && !files.match(player.current)" class="full">
-          <span>Отрывок 30 секунд. Целиком:</span>
-          <button class="btn" @click="full.openDeezer(player.current)">Deezer</button>
-          <button class="btn" :disabled="full.opening.value" @click="full.openYouTube(player.current)">{{ full.opening.value ? 'Ищем…' : 'YouTube' }}</button>
+          <span>Отрывок 30 секунд</span>
+          <button v-if="hasClips" class="btn primary" @click="player.playWhole(player.current)">Слушать целиком</button>
+          <RouterLink v-else to="/settings" class="btn primary">Слушать целиком</RouterLink>
+          <button class="btn" :disabled="!!full.opening.value" @click="full.openYouTube(player.current)">{{ full.opening.value === 'youtube' ? 'Ищем…' : 'YouTube' }}</button>
+          <button v-if="hasClips" class="btn" :disabled="!!full.opening.value" @click="full.openClip(player.current)">{{ full.opening.value === 'clip' ? 'Ищем…' : 'Клип' }}</button>
         </div>
         <div class="controls">
           <button class="icon-btn mode" :aria-pressed="player.shuffle" aria-label="Вперемешку" @click="player.toggleShuffle()"><Shuffle :size="22" /></button>
@@ -130,8 +147,11 @@ input::-moz-range-track { height: 6px; border-radius: 3px; background: color-mix
 input::-moz-range-progress { height: 6px; border-radius: 3px; background: var(--accent); }
 input::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 50%; background: var(--text); }
 .times { display: flex; justify-content: space-between; font-size: 13px; color: var(--soft); font-variant-numeric: tabular-nums; }
-.source { display: flex; justify-content: center; gap: 12px; margin: 10px 0 6px; font-size: 14px; color: var(--soft); }
+.source { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 10px 0 6px; font-size: 14px; color: var(--soft); }
 .source a { text-decoration: underline; }
+.video { flex-wrap: wrap; gap: 4px 18px; }
+.kinds { display: flex; justify-content: center; gap: 8px; width: 100%; }
+.previews { min-height: 44px; color: var(--soft); text-decoration: underline; }
 .full { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin: 10px 0 6px; font-size: 14px; color: var(--soft); }
 .full span { width: 100%; text-align: center; }
 .full .btn { min-height: 44px; padding: 0 16px; background: color-mix(in srgb, var(--text) 16%, transparent); color: var(--text); }
@@ -145,4 +165,11 @@ input::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 5
 .nothing { margin: auto; }
 .queue { padding: 26px var(--pad) calc(26px + var(--safe-bottom)); }
 .queue h2 { margin-bottom: 10px; }
+/* YouTube's terms: at least 200 px high and nothing drawn over the video. */
+.screen { width: calc(100% + 48px); margin: auto -24px; aspect-ratio: 16 / 9; min-height: 200px; flex: none; background: #000; box-shadow: 0 28px 70px var(--shade); }
+.screen :deep(iframe) { display: block; width: 100%; height: 100%; border: 0; }
+/* On its side the phone shows the video alone. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .screen { position: fixed; z-index: 10; inset: 0; width: 100vw; height: 100dvh; margin: 0; aspect-ratio: auto; }
+}
 </style>

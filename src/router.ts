@@ -14,8 +14,10 @@ export const router = createRouter({
     { path: '/chart/:slug?', component: () => import('./views/ChartView.vue') },
     { path: '/artist/:id', component: () => import('./views/ArtistView.vue') },
     { path: '/playlist/:id', component: () => import('./views/CollectionView.vue') },
+    { path: '/settings', component: () => import('./views/SettingsView.vue') },
     { path: '/my/:id', component: () => import('./views/MyPlaylistView.vue') },
     { path: '/player', component: () => import('./views/PlayerView.vue'), meta: { full: true } },
+    { path: '/clip/:id', component: () => import('./views/ClipView.vue'), meta: { full: true } },
     { path: '/:rest(.*)*', redirect: '/' },
   ],
 })

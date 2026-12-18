@@ -1,6 +1,6 @@
-/** Anything the player can play: a full track, a 30-second preview, a live station, the user's own file or a page with free music. */
+/** Anything the player can play: a full track, a 30-second preview, a live station, the user's own file, a YouTube video or a page with free music. */
 export interface Track {
-  kind: 'track' | 'preview' | 'station' | 'file' | 'external'
+  kind: 'track' | 'preview' | 'station' | 'file' | 'external' | 'video'
   id: string
   title: string
   artist: string
@@ -13,6 +13,8 @@ export interface Track {
   mood: string
   plays: number
   streamUrl: string
+  /** The YouTube video is a music video rather than a plain recording. */
+  clip?: boolean
 }
 
 export interface Artist {

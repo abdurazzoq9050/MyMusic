@@ -1,6 +1,6 @@
 """yt-dlp side of external streaming. Finds addresses of audio; never downloads the audio itself.
 
-Only the two extractors below are registered, so yt-dlp itself cannot open any other site.
+Only the allowlisted extractors below are registered, so yt-dlp itself cannot open arbitrary sites.
 Nothing here decides whether a download is allowed: describe() reports the facts and
 LicenseValidator.kt judges them before stream() is called.
 """
@@ -11,12 +11,19 @@ import urllib.parse
 from yt_dlp import YoutubeDL
 from yt_dlp.extractor.archiveorg import ArchiveOrgIE
 from yt_dlp.extractor.wikimedia import WikimediaIE
+from yt_dlp.extractor.youtube import YoutubeIE
 from yt_dlp.networking import Request
-from yt_dlp.utils import DownloadCancelled, clean_html
+from yt_dlp.utils import DownloadCancelled, ExtractorError, clean_html
 
-# What Android's WebView plays as it is, so no FFmpeg is needed. Best supported first.
+# What Android's WebView / ExoPlayer can open directly without FFmpeg. Best supported first.
 PLAYABLE = ('mp3', 'm4a', 'ogg', 'oga', 'opus', 'flac', 'wav')
 FORMAT = '/'.join(f'b*[ext={ext}]' for ext in PLAYABLE)
+
+
+class ExternalAudioError(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
 
 
 class _Silent:
@@ -26,10 +33,47 @@ class _Silent:
     info = warning = error = debug
 
 
+def _is_https(url):
+    return isinstance(url, str) and urllib.parse.urlparse(url).scheme == 'https'
+
+
 def _is_audio(entry):
     return any(
-        os.path.splitext(urllib.parse.urlparse(f['url']).path)[1][1:].lower() in PLAYABLE
-        for f in entry.get('formats') or [])
+        os.path.splitext(urllib.parse.urlparse(f.get('url') or '').path)[1][1:].lower() in PLAYABLE
+        for f in entry.get('formats') or []
+    )
+
+
+def _pick_stream_entry(found):
+    if not isinstance(found, dict):
+        return None
+
+    url = found.get('url')
+    if _is_https(url):
+        return found
+
+    # yt-dlp may return adaptive/merged streams in requested_formats instead of top-level url.
+    for candidate in found.get('requested_formats') or []:
+        if _is_https(candidate.get('url')) and candidate.get('vcodec') == 'none':
+            return candidate
+
+    for candidate in found.get('requested_formats') or []:
+        if _is_https(candidate.get('url')):
+            return candidate
+
+    formats = [f for f in (found.get('formats') or []) if _is_https(f.get('url'))]
+    audio_only = [f for f in formats if f.get('vcodec') == 'none']
+    pool = audio_only or formats
+    if not pool:
+        return None
+
+    def score(fmt):
+        ext = (fmt.get('ext') or '').lower()
+        ext_rank = PLAYABLE.index(ext) if ext in PLAYABLE else len(PLAYABLE)
+        abr = fmt.get('abr') or fmt.get('tbr') or 0
+        return (-ext_rank, abr)
+
+    return max(pool, key=score)
 
 
 class Job:
@@ -43,23 +87,40 @@ class Job:
             'cachedir': False,
             'socket_timeout': 15,
         }, auto_init=False)
-        for extractor in (ArchiveOrgIE, WikimediaIE):
-            self._ydl.add_info_extractor(extractor())
+        for extractor in (ArchiveOrgIE, WikimediaIE, YoutubeIE):
+            self._ydl.add_info_extractor(extractor(self._ydl))
 
     def _stop_if_cancelled(self):
         if self._cancellation.isCancelled():
-            raise DownloadCancelled()
+            raise ExternalAudioError('CANCELLED', 'Cancelled')
 
-    def _json(self, url, headers={}):
+    def _json(self, url, headers=None):
         self._stop_if_cancelled()
-        with self._ydl.urlopen(Request(url, headers=headers)) as response:
-            return json.load(response)
+        try:
+            with self._ydl.urlopen(Request(url, headers=headers or {})) as response:
+                return json.load(response)
+        except ExternalAudioError:
+            raise
+        except DownloadCancelled:
+            raise ExternalAudioError('CANCELLED', 'Cancelled')
+        except Exception as exc:
+            raise ExternalAudioError('NETWORK', str(exc)) from exc
 
     def describe(self):
         """Facts about the page, as JSON. Downloads no audio."""
         self._stop_if_cancelled()
-        facts = self._archive() if ArchiveOrgIE.suitable(self._url) else self._commons()
-        return json.dumps(facts)
+        try:
+            if YoutubeIE.suitable(self._url):
+                facts = self._youtube()
+            elif ArchiveOrgIE.suitable(self._url):
+                facts = self._archive()
+            elif WikimediaIE.suitable(self._url):
+                facts = self._commons()
+            else:
+                raise ExternalAudioError('NOT_FOUND', 'Unsupported URL')
+            return json.dumps(facts)
+        except ExternalAudioError as exc:
+            return json.dumps({'error': exc.code, 'message': str(exc)})
 
     def _archive(self):
         path = urllib.parse.unquote_plus(ArchiveOrgIE._match_id(self._url)).strip('/')
@@ -105,7 +166,6 @@ class Job:
             'prop': 'imageinfo', 'iiprop': 'extmetadata',
             'iiextmetadatafilter': 'LicenseUrl|UsageTerms|Copyrighted|Artist|ObjectName',
         })
-        # Wikimedia turns away clients that do not name themselves; the extractor knows how.
         reply = self._json('https://commons.wikimedia.org/w/api.php?' + query, WikimediaIE._HTTP_HEADERS)
         pages = (reply.get('query') or {}).get('pages') or {}
         info = next(iter(pages.values()), {}).get('imageinfo') or [{}]
@@ -125,18 +185,66 @@ class Job:
             'tracks': [],
         }
 
+    def _youtube(self):
+        self._result = result = self._extract(self._url)
+        return {
+            'source': 'youtube.com',
+            'licenseUrl': '',
+            'rights': json.dumps(result.get('license') or '', ensure_ascii=False),
+            'collections': [],
+            'restricted': bool(result.get('age_limit')) or result.get('availability') in (
+                'private', 'needs_auth', 'subscriber_only'
+            ),
+            'copyrighted': True,
+            'artist': result.get('channel') or result.get('uploader') or '',
+            'title': result.get('track') or result.get('title') or '',
+            'duration': result.get('duration') or 0,
+            'tracks': [],
+        }
+
     def _extract(self, url):
         self._stop_if_cancelled()
-        return self._ydl.extract_info(url, download=False, process=False)
+        try:
+            info = self._ydl.extract_info(url, download=False, process=False)
+        except ExternalAudioError:
+            raise
+        except DownloadCancelled:
+            raise ExternalAudioError('CANCELLED', 'Cancelled')
+        except ExtractorError as exc:
+            raise ExternalAudioError('NOT_FOUND', str(exc)) from exc
+        except Exception as exc:
+            raise ExternalAudioError('NETWORK', str(exc)) from exc
+
+        if not info:
+            raise ExternalAudioError('NOT_FOUND', 'Empty extractor response')
+        return info
 
     def stream(self):
         """Address, headers and length of the audio that describe() found, as JSON."""
         self._stop_if_cancelled()
-        found = self._ydl.process_ie_result(self._result, download=False)
+        if not self._result:
+            return json.dumps({'error': 'NOT_FOUND', 'message': 'describe() was not called'})
+        try:
+            found = self._ydl.process_ie_result(self._result, download=False)
+        except DownloadCancelled:
+            return json.dumps({'error': 'CANCELLED', 'message': 'Cancelled'})
+        except ExtractorError as exc:
+            return json.dumps({'error': 'NO_AUDIO', 'message': str(exc)})
+        except Exception as exc:
+            return json.dumps({'error': 'NETWORK', 'message': str(exc)})
+
         self._stop_if_cancelled()
+        chosen = _pick_stream_entry(found)
+        if not chosen:
+            return json.dumps({'error': 'NO_AUDIO', 'message': 'No direct HTTPS audio URL'})
+
+        raw_headers = chosen.get('http_headers') or found.get('http_headers') or {}
+        headers = {
+            k: v for k, v in raw_headers.items()
+            if k.lower() not in ('accept-encoding', 'cookie')
+        }
         return json.dumps({
-            'url': found['url'],
-            # The player negotiates encoding itself.
-            'headers': {k: v for k, v in (found.get('http_headers') or {}).items() if k.lower() != 'accept-encoding'},
-            'duration': found.get('duration') or 0,
+            'url': chosen['url'],
+            'headers': headers,
+            'duration': found.get('duration') or chosen.get('duration') or 0,
         })

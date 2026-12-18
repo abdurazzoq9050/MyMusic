@@ -3,10 +3,17 @@ import BottomDock from './components/BottomDock.vue'
 import ImportSheet from './components/ImportSheet.vue'
 import ThemeSheet from './components/ThemeSheet.vue'
 import TrackSheet from './components/TrackSheet.vue'
+import { watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { usePlayer } from './stores/player'
 import { useTheme } from './stores/theme'
 import { useToast } from './stores/toast'
 const toast = useToast()
 useTheme()
+const player = usePlayer()
+const router = useRouter()
+// A video plays only on the player screen.
+watch(() => player.wantsScreen, (on) => on && void router.push('/player'))
 const TABS = ['HomeView', 'SearchView', 'RadioView', 'LibraryView']
 </script>
 

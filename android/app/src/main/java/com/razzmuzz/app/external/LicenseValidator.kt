@@ -17,6 +17,8 @@ data class License(val name: String, val url: String)
 object LicenseValidator {
     const val ARCHIVE = "archive.org"
     const val COMMONS = "commons.wikimedia.org"
+    const val YOUTUBE = "youtube.com"
+
 
     /**
      * Anyone can upload to archive.org and tick any license, so the license alone proves little.
@@ -49,6 +51,7 @@ object LicenseValidator {
                     License("Public Domain", "")
                 else -> null
             }
+            YOUTUBE -> null
             else -> null
         }
     }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { FolderPlus, Link, Palette, Plus } from '@lucide/vue'
+import { FolderPlus, Link, Palette, Plus, Settings } from '@lucide/vue'
 import MediaCard from '@/components/MediaCard.vue'
 import PlayActions from '@/components/PlayActions.vue'
 import TrackList from '@/components/TrackList.vue'
@@ -47,7 +47,7 @@ async function addFiles(e: Event) {
 
 <template>
   <div class="page">
-    <header><h1>Моё</h1><button class="icon-btn" aria-label="Выбрать тему" @click="ui.themes = true"><Palette :size="23" /></button></header>
+    <header><h1>Моё</h1><button class="icon-btn" aria-label="Выбрать тему" @click="ui.themes = true"><Palette :size="23" /></button><RouterLink to="/settings" class="icon-btn" aria-label="Настройки"><Settings :size="23" /></RouterLink></header>
     <div class="strip tabs" role="group" aria-label="Раздел">
       <button v-for="[id, label] in TABS" :key="id" class="chip" :aria-pressed="tab === id" @click="tab = id">{{ label }}</button>
     </div>
@@ -105,7 +105,8 @@ async function addFiles(e: Event) {
 </template>
 
 <style scoped>
-header { display: flex; justify-content: space-between; align-items: center; margin-right: -10px; }
+header { display: flex; align-items: center; margin-right: -10px; }
+header h1 { flex: 1; }
 .tabs { gap: 8px; margin-top: 16px; margin-bottom: 18px; }
 .new { display: flex; gap: 8px; margin-bottom: 18px; }
 .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 14px; }

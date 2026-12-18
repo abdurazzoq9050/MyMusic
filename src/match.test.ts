@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { pickVideo, plainTitle, sameArtist, versions } from './match'
+import { pickClip, pickVideo, plainTitle, sameArtist, versions } from './match'
 
 describe('plainTitle', () => {
   it('drops guests, remaster and video notes', () => {
@@ -45,4 +45,23 @@ describe('pickVideo', () => {
     const list = [video('a', 'Song', 'The Band - Topic', 200), video('b', 'Song (Night Remix)', 'The Band - Topic', 201)]
     expect(pickVideo({ ...song, title: 'Song (Night Remix)' }, list)?.id).toBe('b')
   })
+})
+
+it('picks the music video and nothing that only looks like it', () => {
+  const song = { artist: 'The Weeknd', title: 'Blinding Lights', duration: 200 }
+  const video = (id: string, title: string, channel = 'The Weeknd', seconds = 263) => ({ id, title, channel, seconds })
+  const clip = video('clip', 'The Weeknd - Blinding Lights (Official Video)', 'TheWeekndVEVO')
+  const others = [
+    video('topic', 'Blinding Lights', 'The Weeknd - Topic', 200),
+    video('audio', 'The Weeknd - Blinding Lights (Official Audio)'),
+    video('lyrics', 'Blinding Lights (Lyrics)'),
+    video('live', 'Blinding Lights (Live)'),
+    video('fan', 'The Weeknd - Blinding Lights', 'Some Fan'),
+    video('song', 'The Weeknd - Save Your Tears (Official Music Video)'),
+    video('long', 'The Weeknd - Blinding Lights (Official Video) 1 hour', 'The Weeknd', 3600),
+  ]
+  expect(pickClip(song, others)).toBeNull()
+  expect(pickClip(song, [...others, clip])?.id).toBe('clip')
+  const kino = { artist: 'Кино', title: 'Группа крови', duration: 285 }
+  expect(pickClip(kino, [video('ru', 'КИНО - Группа крови (клип)', 'Лейбл', 290)])?.id).toBe('ru')
 })

@@ -27,7 +27,8 @@ const { data, error, loading, reload } = useAsync(async () => {
       <CoverArt :art="data!.info.art" class="art" />
       <h1>{{ data!.info.title }}</h1>
       <p class="by">
-        <RouterLink :to="`/artist/${data!.info.ownerId}`" class="owner">{{ data!.info.ownerName }}</RouterLink>,
+        <RouterLink v-if="data!.info.ownerId" :to="`/artist/${data!.info.ownerId}`" class="owner">{{ data!.info.ownerName }}</RouterLink>
+        <template v-else>{{ data!.info.ownerName }}</template>,
         {{ trackCount(data!.tracks.length) }}
       </p>
       <PlayActions :tracks="data!.tracks" />

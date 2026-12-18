@@ -10,4 +10,6 @@ import { setupNative } from './native'
 
 const app = createApp(App).use(createPinia())
 setupNative()
+// Sign-ins of the Spotify mode, which is gone.
+for (const key of Object.keys(localStorage)) if (key.startsWith('razzmuzz:spotify-')) localStorage.removeItem(key)
 app.use(router).mount('#app')

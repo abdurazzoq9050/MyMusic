@@ -11,10 +11,10 @@ import { useAsync } from '@/useAsync'
 const route = useRoute()
 const genre = GENRES.find((g) => g.slug === route.params.slug)
 /** Deezer has no separate chart for some of the genres. */
-const hitsId = genre ? genre.deezer : 0
-const full = ref(hitsId === undefined || !!route.query.full)
+const hasHits = !genre || genre.deezer !== undefined || music.clips.available.value
+const full = ref(!hasHits || !!route.query.full)
 const { data, error, loading, reload } = useAsync(() =>
-  full.value ? music.trending({ genre: genre?.name, limit: 30 }) : music.hits(hitsId, 100),
+  full.value ? music.trending({ genre: genre?.name, limit: 30 }) : music.hits(genre, 100),
 )
 watch(full, () => {
   data.value = null
@@ -26,9 +26,9 @@ watch(full, () => {
   <div class="page">
     <PageBack />
     <h1>{{ genre?.label ?? 'Чарт' }}</h1>
-    <div v-if="hitsId !== undefined" class="sources" role="group" aria-label="Что показать">
-      <button class="chip" :aria-pressed="!full" @click="full = false">Хиты, отрывки</button>
-      <button class="chip" :aria-pressed="full" @click="full = true">Целиком</button>
+    <div v-if="hasHits" class="sources" role="group" aria-label="Что показать">
+      <button class="chip" :aria-pressed="!full" @click="full = false">Хиты</button>
+      <button class="chip" :aria-pressed="full" @click="full = true">Независимые</button>
     </div>
     <LoadState :loading="loading" :error="error" :ready="!!data" @retry="reload">
       <p v-if="!data!.length" class="empty">Здесь пока нет треков. Выберите другой жанр.</p>

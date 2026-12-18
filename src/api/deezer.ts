@@ -129,7 +129,5 @@ export const deezer = {
     const t = await get<RawTrack>(`/track/${raw(id)}`)
     return { artist: t.artist.name, title: t.title, duration: t.duration ?? 0 }
   },
-  /** The track's own page; on a phone with Deezer installed, the app opens instead. */
-  deezerUrl: (id: string) => `https://www.deezer.com/track/${raw(id)}`,
   previewUrl: async (id: string) => (await get<RawTrack>(`/track/${raw(id)}`)).preview,
 }

@@ -1,13 +1,14 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
-import { music, type Track } from './api'
-import { plainTitle, sameArtist, versions } from './match'
+import { ApiError, isEpidemic, music, type Track } from './api'
+import { sameRecording, type Song } from './match'
 
 /**
  * Finds full-length audio that may be streamed. A matching name is never enough:
  *   Audius         only from the artist's own verified account, through the official API
  *   archive.org    Creative Commons and public domain releases of curated collections
  *   Wikimedia Commons   by link only
- * For the last two, LicenseValidator.kt confirms the license before yt-dlp looks up the address.
+ *   Epidemic Sound      its own catalogue, with the user's API key
+ * For archive.org and Wikimedia Commons, LicenseValidator.kt confirms the license before yt-dlp looks up the address.
  * Nothing is downloaded: the result is an address for the player.
  */
 export interface AudioStream {
@@ -22,6 +23,8 @@ export interface AudioStream {
   page: string
   /** Null when the source's own terms cover listening, as on Audius. */
   license: { name: string; url: string } | null
+  /** When the address stops working, in milliseconds, if the source says so. */
+  expires?: number
 }
 
 export interface Album {
@@ -38,21 +41,24 @@ const native = registerPlugin<{
 }>('AudioSource')
 
 const ARCHIVE = 'https://archive.org'
-/** The recording's length at two sources may differ by a fade or a pause. */
-const MAX_GAP = 12
 const KEEP = 30 * 60_000
+const SHORT_KEEP = 5 * 60_000
 const LINK = 'link-'
 const onPhone = () => Capacitor.isNativePlatform()
 
-type Song = { artist: string; title: string; duration: number }
-const isSame = (a: Song, b: Song) =>
-  sameArtist(a.artist, b.artist) &&
-  plainTitle(a.title) === plainTitle(b.title) &&
-  versions(a.title) === versions(b.title) &&
-  Math.abs(a.duration - b.duration) <= MAX_GAP
+const isYouTubePage = (page: string) =>
+  /^https?:\/\/(?:www\.|m\.|music\.)?youtube\.com\/|^https?:\/\/(?:www\.)?youtu\.be\//i.test(page)
+
+const ttlFor = (key: string, stream: AudioStream | null) => {
+  if (!stream) return KEEP
+  if (stream.source === 'youtube.com' || isYouTubePage(key.startsWith(LINK) ? key.slice(LINK.length) : stream.page)) {
+    return SHORT_KEEP
+  }
+  return KEEP
+}
 
 async function fromAudius(song: Song): Promise<AudioStream | null> {
-  const hit = (await music.verifiedTracks(`${song.artist} ${song.title}`)).find((t) => isSame(t, song))
+  const hit = (await music.verifiedTracks(`${song.artist} ${song.title}`)).find((t) => sameRecording(t, song))
   return hit
     ? { url: hit.streamUrl, headers: {}, title: hit.title, artist: hit.artist, duration: hit.duration, source: 'Audius', page: hit.page, license: null }
     : null
@@ -77,7 +83,7 @@ async function fromArchive(song: Song): Promise<AudioStream | null> {
   const { response } = await getJson<{ response: { docs: { identifier: string }[] } }>(`${ARCHIVE}/advancedsearch.php?${query}`)
   const pages = await Promise.all(response.docs.map(async ({ identifier }) => {
     const item = await getJson<{ metadata: { creator?: string | string[] }; files: ArchiveFile[] }>(`${ARCHIVE}/metadata/${identifier}`)
-    const file = item.files.find((f) => /\.(mp3|ogg|flac)$/i.test(f.name) && f.title && isSame(
+    const file = item.files.find((f) => /\.(mp3|ogg|flac)$/i.test(f.name) && f.title && sameRecording(
       { artist: f.artist ?? f.creator ?? [item.metadata.creator ?? ''].flat().join(', '), title: f.title, duration: seconds(f.length) }, song,
     ))
     // A track's address names the original upload; the page works with that name only.
@@ -88,6 +94,19 @@ async function fromArchive(song: Song): Promise<AudioStream | null> {
 }
 function originalName(file: ArchiveFile & { original?: string }, files: ArchiveFile[]) {
   return files.some((f) => f.name === file.original) ? file.original! : file.name
+}
+
+const HLS = 'application/vnd.apple.mpegurl'
+async function fromEpidemic(track: Track): Promise<AudioStream> {
+  // Checked first, because an address costs credits.
+  if (!onPhone() && !document.createElement('audio').canPlayType(HLS)) {
+    throw new ApiError('Этот браузер не воспроизводит музыку Epidemic Sound. Откройте приложение на телефоне.')
+  }
+  const { url, page, expires } = await music.epidemic.stream(track)
+  return {
+    url, page, expires: expires || undefined, headers: {}, title: track.title, artist: track.artist,
+    duration: track.duration, source: 'Epidemic Sound', license: null,
+  }
 }
 
 const cache = new Map<string, { stream: AudioStream | null; at: number }>()
@@ -110,13 +129,16 @@ export const linkTrack = (page: string, about: { title: string; artist: string; 
 /** The stream of a page, or a rejection with a `ResolveError`. */
 export async function getStreamUrl(page: string): Promise<AudioStream> {
   if (!onPhone()) throw { code: 'PHONE_ONLY' } satisfies ResolveError
-  const stream = await native.getStreamUrl({ page })
-  cache.set(LINK + stream.page, { stream, at: Date.now() })
+  const raw = await native.getStreamUrl({ page })
+  const stream: AudioStream = { ...raw, headers: raw.headers ?? {} }
+  const key = LINK + stream.page
+  cache.set(key, { stream, at: Date.now() })
   return stream
 }
 
 async function find(track: Track): Promise<AudioStream | null> {
   if (isLink(track)) return getStreamUrl(track.id.slice(LINK.length))
+  if (isEpidemic(track.id)) return fromEpidemic(track)
   const song = await music.song(track.id)
   const results = await Promise.allSettled([fromAudius(song), onPhone() ? fromArchive(song) : null])
   const stream = results.map((r) => (r.status === 'fulfilled' ? r.value : null)).find(Boolean) ?? null
@@ -128,7 +150,11 @@ async function find(track: Track): Promise<AudioStream | null> {
 /** An authorized full-length stream of the track, or null when there is none. */
 export function resolveStream(track: Track): Promise<AudioStream | null> {
   const known = cache.get(track.id)
-  if (known && Date.now() - known.at < KEEP) return Promise.resolve(known.stream)
+  // Asking again may cost credits, so a dated address is used until a minute before it expires.
+  const until = known && (known.stream?.expires ? known.stream.expires - 60_000 : known.at + ttlFor(track.id, known.stream))
+  if (until && Date.now() < until) {
+    return Promise.resolve(known.stream)
+  }
   const running = lookups.get(track.id)
   if (running) return running
   const lookup = find(track)

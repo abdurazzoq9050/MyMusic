@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-razzmuzz is a music and radio app for Android: a Vue 3 + Pinia single-page app wrapped by Capacitor. It has no backend. The phone calls public, keyless APIs directly, and all user data stays on the device. UI text and README are in Russian; code comments are in English.
+razzmuzz is a music and radio app for Android: a Vue 3 + Pinia single-page app wrapped by Capacitor. It has no backend. The phone calls public APIs directly (only Epidemic Sound needs a key, entered by the user), and all user data stays on the device. UI text and README are in Russian; code comments are in English.
 
 ## Commands
 
@@ -22,17 +22,21 @@ There is no linter.
 Screens and stores use only the `music` object from `src/api/index.ts`, never a source module. Each source maps its raw responses to the shared types in `types.ts`:
 
 - **Deezer**: the large catalogue, 30-second previews only. IDs carry a `dz-` prefix, and `index.ts` uses it to route artist and album calls to the source that issued the ID. Deezer sends no CORS headers, so requests use JSONP in a browser and `CapacitorHttp` on the phone.
+- **YouTube** (`youtubeMusic.ts`): with a Google sign-in or key it leads `searchAll` and `hits`, and Deezer stands in when it fails. Songs are videos (`yt-`, kind `video`), artists are channels (`ytc-`), albums are playlists (`ytp-`). A search costs 100 of 10,000 daily units and other calls 1, so prefer the latter and keep search results (`kept`).
 - **Audius**: full tracks by independent artists. It supplies the "wave" (endless mix).
 - **Radio Browser**: live stations.
+- **Epidemic Sound** (`music.epidemic`): full tracks and collections with the user's own key, entered in `SettingsView` and kept in `localStorage`. IDs carry an `es-` prefix. Each stream address costs credits on the Free plan, so `audioSource.ts` reuses it until it expires. Their terms allow caching for an hour at most, so never give these results a `useAsync` cache key.
 
-`Track.kind` (`track`, `preview`, `station`, `file`, `external`) drives behaviour across the app. Previews have an empty `streamUrl` because Deezer's links expire: the player fetches a fresh one on each start. Stations have duration 0 and cannot be seeked.
+`Track.kind` (`track`, `preview`, `station`, `file`, `external`, `video`) drives behaviour across the app. Previews have an empty `streamUrl` because Deezer's links expire: the player fetches a fresh one on each start. Stations have duration 0 and cannot be seeked.
 
 ### Full versions
 
 - `stores/files.ts` holds the user's own audio. `player.start()` plays a matching file instead of a Deezer preview, and `files.match()` tells the UI so.
-- `useFullVersion.ts` opens a preview's full version in Deezer (by ID, always exact) or YouTube. Deezer's public API offers no full audio.
-- `api/youtube.ts` only finds a link to open in YouTube; it never supplies audio. It needs `VITE_YOUTUBE_KEY` in `.env.local` and otherwise returns the search page.
-- `match.ts` decides for both whether two titles are the same recording, keeping remixes and live takes apart.
+- `useFullVersion.ts` opens a track's page in YouTube, or its clip in `ClipView`.
+- `api/youtube.ts` only finds a link to open in YouTube; it never supplies audio. It needs the user's Google sign-in or `VITE_YOUTUBE_KEY` in `.env.local`, and otherwise returns the search page.
+  One search finds both the track's video and its music video (`clips`). The daily quota is about a hundred searches, so results are remembered and lists are never looked up ahead. With `player.whole` on (the default), `start()` plays a preview's whole song through `videoPlayer.ts`, in sight on `PlayerView` in place of the cover; it pauses when that screen closes. `setClip` switches it between the plain recording and the music video. `ClipView` plays a music video in YouTube's embedded player (`youtubePlayer.ts`): its terms forbid extracting the stream, covering the player or playing in the background.
+- The sign-in is made in `SettingsView`. For Google, `GoogleAuthPlugin.kt` asks Play services, which recognise the app by package and signing key and renew the token themselves.
+- `match.ts` decides whether two titles are the same recording, keeping remixes and live takes apart.
 
 ### Playback (`src/stores/player.ts`)
 

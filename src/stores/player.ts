@@ -1,9 +1,10 @@
 import { Capacitor } from '@capacitor/core'
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef, watch } from 'vue'
-import { isDeezer, music, type Track } from '@/api'
+import { ApiError, isDeezer, isEpidemic, isYouTube, music, type Track } from '@/api'
 import { cancelResolution, giveUp, refreshStream, resolveStream, type AudioStream } from '@/audioSource'
 import { StreamPlayer } from '@/streamPlayer'
+import { VideoPlayer } from '@/videoPlayer'
 import { useFiles } from './files'
 import { useLibrary } from './library'
 import { nextIndex, removeAt, shuffleAround, type Repeat } from './queue'
@@ -22,7 +23,9 @@ export const usePlayer = defineStore('player', () => {
   element.preload = 'auto'
   /** Plays the streams found by audioSource on the phone; a browser plays them in the element. */
   const exo = Capacitor.isNativePlatform() ? new StreamPlayer() : null
-  let audio: HTMLAudioElement | StreamPlayer = element
+  /** Plays whole songs from YouTube, in sight on the player screen. */
+  const tube = new VideoPlayer()
+  let audio: HTMLAudioElement | StreamPlayer | VideoPlayer = element
 
   const saved = load<{ queue: Track[]; index: number }>('queue', { queue: [], index: -1 })
   const queue = shallowRef<Track[]>(saved.queue)
@@ -44,6 +47,20 @@ export const usePlayer = defineStore('player', () => {
   const current = computed<Track | null>(() => queue.value[index.value] ?? null)
   /** The full-length stream being played in place of a preview or for a link. */
   const stream = shallowRef<AudioStream | null>(null)
+  /** The YouTube video that plays in place of a preview, if any. */
+  const video = ref('')
+  /** The user wants whole songs from YouTube rather than previews. */
+  const whole = ref(load('whole', true))
+  /** The user prefers music videos to plain recordings. Tracks without one play the recording. */
+  const preferClip = ref(load('clips', false))
+  /** What plays from YouTube is the music video. */
+  const isClip = ref(false)
+  /** The video waits for the player screen to be opened. */
+  const wantsScreen = ref(false)
+  /** The track from YouTube whose other version, song or clip, the user asked for. */
+  let switched = ''
+  /** Videos YouTube would not play here. */
+  const unplayable = new Set<string>()
   const isLive = computed(() => current.value?.kind === 'station')
 
   let failures = 0
@@ -53,6 +70,8 @@ export const usePlayer = defineStore('player', () => {
   let resolving: Track | null = null
   /** Where the stream's address last had to be renewed, or -1. */
   let renewedAt = -1
+  /** Why the source refused the track, when the next one would fare no better. */
+  let refusal = ''
   /** Object URL of the user's file in the player. */
   let fileUrl = ''
   /** Changes whenever the user starts something new, so late wave results are dropped. */
@@ -71,25 +90,30 @@ export const usePlayer = defineStore('player', () => {
     renewedAt = -1
     if (resolving && resolving.id !== track.id) cancelResolution()
     resolving = null
-    if (track.kind === 'preview' || track.kind === 'file' || track.kind === 'external') {
+    refusal = ''
+    if (track.kind === 'preview' || track.kind === 'file' || track.kind === 'external' || track.kind === 'video' || isEpidemic(track.id)) {
       audio.pause()
       await files.ready
       // The user's own copy comes first, then an authorized stream, then the preview.
       const own = track.kind === 'file' ? track : files.match(track)
       const blob = own && (await files.audio(own.id).catch(() => undefined))
       const preview = !blob && track.kind === 'preview' ? music.previewUrl(track.id).catch(() => '') : ''
-      const found = blob || track.kind === 'file' ? null : await lookUp(track)
-      const url = found ? '' : await preview
+      const found = blob || track.kind === 'file' || track.kind === 'video' ? null : await lookUp(track)
+      const clip = !blob && !found && (track.kind === 'preview' || track.kind === 'video') ? await findVideo(track) : ''
+      const url = found || clip ? '' : await preview
       // The user moved on, or pressed pause, while the link was loading.
       if (current.value !== track || !buffering.value) return
-      if (!blob && !found && !url) return fail()
+      if (!blob && !found && !clip && !url) return fail()
+      video.value = clip
       const old = fileUrl
       fileUrl = blob ? URL.createObjectURL(blob) : ''
       if (own && blob) duration.value = own.duration
-      if (found) loadStream(found)
+      if (clip) use(tube).load(clip)
+      else if (found) loadStream(found)
       else use(element).src = fileUrl || url
       if (old) URL.revokeObjectURL(old)
     } else {
+      video.value = ''
       use(element).src = track.streamUrl
     }
     if (track.kind === 'station') music.radio.reportPlay(track.id)
@@ -99,10 +123,69 @@ export const usePlayer = defineStore('player', () => {
     await resume()
   }
 
-  function use<T extends HTMLAudioElement | StreamPlayer>(next: T): T {
+  async function findVideo(track: Track): Promise<string> {
+    if (current.value !== track || (track.kind === 'preview' && !(whole.value && music.clips.available.value))) return ''
+    const order: ('clip' | 'id')[] = preferClip.value ? ['clip', 'id'] : ['id', 'clip']
+    // A track from YouTube is a video already. Its other version takes a search, so it is found only on request.
+    if (track.kind === 'video') {
+      if (!!track.clip !== (order[0] === 'clip')) order.reverse()
+      if (switched === track.id) order.reverse()
+      else order.length = 1
+    }
+    try {
+      // One search finds both. Either is the whole song, so each stands in for the other.
+      for (const what of order) {
+        const id = await music.clips.find(track, what)
+        if (!id || unplayable.has(id)) continue
+        if (current.value === track) isClip.value = what === 'clip'
+        return id
+      }
+    } catch (e) {
+      toast.show((e as Error).message)
+    }
+    return ''
+  }
+  /** Turns whole songs from YouTube on or off, for this track and the ones after it. */
+  function setWhole(on: boolean) {
+    whole.value = on
+    save('whole', on)
+    if (current.value?.kind === 'preview') void start()
+  }
+  /** Switches between the song and its music video, for this track and the ones after it. */
+  async function setClip(on: boolean) {
+    const track = current.value
+    if (!track || !video.value || on === isClip.value) return
+    const id = await music.clips.find(track, on ? 'clip' : 'id').catch(() => '')
+    if (current.value !== track || !video.value) return
+    if (!id || unplayable.has(id)) return toast.show(on ? 'Клип для этого трека не нашёлся' : 'На YouTube есть только клип этого трека')
+    if (track.kind === 'video') switched = on === !!track.clip ? '' : track.id
+    else {
+      preferClip.value = on
+      save('clips', on)
+    }
+    // Sometimes the music video is the only recording.
+    if (id === video.value) isClip.value = on
+    else void start()
+  }
+  function playWhole(track: Track) {
+    whole.value = true
+    save('whole', true)
+    const at = queue.value.findIndex((t) => t.id === track.id)
+    if (at >= 0) jump(at)
+    else play([track])
+  }
+  /** The player screen lends the video its place, and takes it back with null. */
+  function setScreen(place: HTMLElement | null) {
+    wantsScreen.value = false
+    if (place) tube.attach(place)
+    else tube.detach()
+  }
+
+  function use<T extends HTMLAudioElement | StreamPlayer | VideoPlayer>(next: T): T {
     if (audio !== next) {
       audio.pause()
       if (audio === exo) exo.release()
+      if (audio === tube) tube.release()
       audio = next
     }
     return next
@@ -110,8 +193,12 @@ export const usePlayer = defineStore('player', () => {
 
   async function lookUp(track: Track) {
     resolving = track
-    const lookup = resolveStream(track).catch(() => null)
-    if (track.kind === 'external') return lookup
+    const lookup = resolveStream(track).catch((e) => {
+      if (isEpidemic(track.id) && e instanceof ApiError && current.value === track) refusal = e.message
+      return null
+    })
+    // These have no preview to fall back to.
+    if (track.kind === 'external' || isEpidemic(track.id)) return lookup
     return Promise.race([lookup, new Promise<null>((done) => setTimeout(done, PATIENCE, null))])
   }
 
@@ -176,7 +263,7 @@ export const usePlayer = defineStore('player', () => {
       {
         liked: library.liked,
         history: library.history,
-        artistIds: library.artists.map((a) => a.id).filter((id) => !isDeezer(id)),
+        artistIds: library.artists.map((a) => a.id).filter((id) => !isDeezer(id) && !isYouTube(id)),
       },
       new Set([...queue.value, ...library.history.slice(0, 100)].map((t) => t.id)),
     )
@@ -296,7 +383,9 @@ export const usePlayer = defineStore('player', () => {
     repeat.value = repeat.value === 'off' ? 'all' : repeat.value === 'all' ? 'one' : 'off'
   }
 
-  for (const player of [element, exo]) {
+  tube.addEventListener('screen', () => (wantsScreen.value = true))
+
+  for (const player of [element, exo, tube]) {
     // Only the player in use is heard.
     const on = (event: string, fn: () => void) => player?.addEventListener(event, () => player === audio && fn())
     on('playing', () => {
@@ -306,17 +395,26 @@ export const usePlayer = defineStore('player', () => {
     })
     on('pause', () => (playing.value = false))
     on('waiting', () => (buffering.value = true))
+    // Only the video: stopped by YouTube, or the browser wants a press first.
+    on('blocked', () => (buffering.value = false))
     on('timeupdate', () => (time.value = audio.currentTime))
     on('durationchange', () => {
       if (Number.isFinite(audio.duration)) duration.value = audio.duration
     })
     on('ended', () => next(true))
     // Breaking off again at the same place means a new address does not help.
-    on('error', () => (stream.value && (renewedAt < 0 || time.value > renewedAt + 5) ? void renew() : fail()))
+    on('error', () => (audio === tube ? skipVideo() : stream.value && (renewedAt < 0 || time.value > renewedAt + 5) ? void renew() : fail()))
+  }
+  /** Many labels let their videos play only on YouTube itself. Tries the other video, then the preview. */
+  function skipVideo() {
+    unplayable.add(video.value)
+    toast.show('YouTube не даёт играть это видео здесь. Включаем другую версию.')
+    void start()
   }
   function fail() {
     playing.value = false
     buffering.value = false
+    if (refusal) return toast.show(refusal)
     const title = current.value?.title ?? 'Трек'
     const canSkip = !isLive.value && index.value + 1 < queue.value.length && ++failures < 4
     toast.show(canSkip ? `«${title}» недоступен, включаем следующий` : `Не удалось включить «${title}»`)
@@ -341,9 +439,9 @@ export const usePlayer = defineStore('player', () => {
   }
 
   return {
-    queue, index, current, stream, isLive, playing, buffering, time, duration, seeks,
+    queue, index, current, stream, video, isClip, whole, wantsScreen, isLive, playing, buffering, time, duration, seeks,
     shuffle, repeat, wave, waveLoading,
     play, playWave, addToQueue, playNext, removeFromQueue, jump, toggle, next, previous,
-    seek, toggleShuffle, cycleRepeat,
+    setWhole, setClip, playWhole, setScreen, seek, toggleShuffle, cycleRepeat,
   }
 })

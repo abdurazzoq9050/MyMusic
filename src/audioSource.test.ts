@@ -2,9 +2,9 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import type { Track } from './api'
 
 const native = { getStreamUrl: vi.fn(), cancelResolution: vi.fn(async () => {}) }
-const api = { song: vi.fn(), verifiedTracks: vi.fn() }
+const api = { song: vi.fn(), verifiedTracks: vi.fn(), epidemic: { stream: vi.fn() } }
 vi.mock('@capacitor/core', () => ({ registerPlugin: () => native, Capacitor: { isNativePlatform: () => true } }))
-vi.mock('./api', () => ({ music: api }))
+vi.mock('./api', () => ({ music: api, ApiError: class extends Error {}, isEpidemic: (id: string) => id.startsWith('es-') }))
 
 const song = { artist: 'ProleteR', title: 'April Showers', duration: 276 }
 const track = { id: 'dz-1', kind: 'preview' } as Track
@@ -56,4 +56,20 @@ it('takes only verified, open Audius tracks', async () => {
   const { verified } = await vi.importActual<typeof import('./api/audius')>('./api/audius')
   const raw = (id: string, user: object, more = {}) => ({ id, title: id, duration: 1, user: { id: 'u', name: 'n', handle: 'h', ...user }, ...more })
   expect(verified([raw('own', { is_verified: true }), raw('reupload', { is_verified: false }), raw('paid', { is_verified: true }, { is_stream_gated: true })]).map((t) => t.id)).toEqual(['own'])
+})
+it('asks Epidemic Sound for an address only when the last one has expired', async () => {
+  const { resolveStream } = await resolver()
+  const own = { id: 'es-1', kind: 'track', title: 't', artist: 'a', duration: 180 } as Track
+  api.epidemic.stream.mockResolvedValue({ url: 'a.m3u8', page: 'p', expires: Date.now() + 3 * 3600_000 })
+  expect(await resolveStream(own)).toMatchObject({ url: 'a.m3u8', source: 'Epidemic Sound', duration: 180 })
+  vi.useFakeTimers({ now: Date.now() + 2 * 3600_000 })
+  try {
+    await resolveStream(own)
+    expect(api.epidemic.stream).toHaveBeenCalledTimes(1)
+    vi.setSystemTime(Date.now() + 3600_000)
+    await resolveStream(own)
+    expect(api.epidemic.stream).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.useRealTimers()
+  }
 })
